@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PV Training: OVT Meester 2.0</title>
+    <style>
+        :root {
+            --police-blue: #003399;
+            --police-gold: #ffcc00;
+            --success-green: #28a745;
+            --error-red: #dc3545;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f2f5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            margin: 0;
+        }
+        #game-container {
+            background: white;
+            padding: 40px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.15);
+            width: 100%;
+            max-width: 700px;
+            border-top: 12px solid var(--police-blue);
+            text-align: center;
+            margin-bottom: 80px;
+        }
+        h1 { color: var(--police-blue); margin-bottom: 5px; }
+        .badge-display { font-size: 1.5em; font-weight: bold; color: var(--police-gold); margin-top: 10px; }
+        
+        .sentence-box { 
+            background: #f8f9fa;
+            padding: 20px;
+            border-left: 6px solid var(--police-gold);
+            margin: 25px 0;
+            font-size: 1.2em;
+            text-align: left;
+        }
+
+        #hint-box {
+            height: 20px;
+            color: var(--error-red);
+            font-size: 0.9em;
+            font-weight: bold;
+            margin-bottom: 10px;
+        }
+
+        input[type="text"] {
+            width: 100%;
+            padding: 18px;
+            border: 2px solid #ced4da;
+            border-radius: 8px;
+            font-size: 1.1em;
+            transition: all 0.3s;
+            outline: none;
+        }
+
+        input.correct {
+            background-color: var(--success-green) !important;
+            color: white;
+            border-color: #1e7e34;
+        }
+
+        /* Progress Bar */
+        #progress-wrapper {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 45px;
+            background: #222;
+        }
+        #progress-bar {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, var(--police-gold), #ffeb3b);
+            transition: width 0.5s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: black;
+            font-weight: bold;
+        }
+
+        button {
+            padding: 15px 30px;
+            background: var(--police-blue);
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 1.1em;
+            font-weight: bold;
+        }
+
+        #leaderboard { width: 100%; max-width: 700px; background: white; border-radius: 10px; padding: 20px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 12px; border-bottom: 1px solid #eee; text-align: left; }
+        th { background: var(--police-blue); color: white; }
+
+        .hidden { display: none; }
+        .result-badge { font-size: 3em; margin: 20px 0; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h1>🚔 Operationeel Schrijven</h1>
+    <div id="setup">
+        <p>Voer je naam in om de training te starten.</p>
+        <input type="text" id="username" placeholder="Naam / Dienstnummer..." style="width: 80%; margin-bottom: 20px;">
+        <br>
+        <button onclick="startGame()">Start Dienst</button>
+    </div>
+
+    <div id="quiz" class="hidden">
+        <div id="hint-box"></div>
+        <div class="sentence-box">
+            <strong>Voltooid (VTT):</strong><br>
+            <span id="current-sentence">Laden...</span>
+        </div>
+        <input type="text" id="answer-input" placeholder="Schrijf in OVT (ik-vorm)..." autocomplete="off">
+    </div>
+
+    <div id="finish" class="hidden">
+        <div id="badge-icon" class="result-badge"></div>
+        <h2 id="badge-name"></h2>
+        <p id="final-stats"></p>
+        <button onclick="resetGame()">Nieuwe Dienst</button>
+    </div>
+</div>
+
+<div id="leaderboard">
+    <h3>Top Agenten (Snelste Tijden)</h3>
+    <table id="leaderboard-table">
+        <thead><tr><th>Naam</th><th>Tijd</th><th>Fouten</th></tr></thead>
+        <tbody></tbody>
+    </table>
+</div>
+
+<div id="progress-wrapper">
+    <div id="progress-bar">0s</div>
+</div>
+
+<audio id="success-sound" src="https://assets.mixkit.co/active_storage/sfx/2000/2000-preview.mp3"></audio>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+    import { getDatabase, ref, push, onValue } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyCtyXAAayGqHDxwamUEszXybEQEmOtsInA",
+        authDomain: "bpo-lessen.firebaseapp.com",
+        databaseURL: "https://bpo-lessen-default-rtdb.europe-west1.firebasedatabase.app",
+        projectId: "bpo-lessen",
+        storageBucket: "bpo-lessen.firebasestorage.app",
+        messagingSenderId: "63511048113",
+        appId: "1:63511048113:web:d1a49fcd50a4a35f4d5790"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    const sentences = [
+        { v: "Ik heb gezien dat de verdachte het voertuig heeft verlaten.", o: "Ik zag dat de verdachte het voertuig verliet." },
+        { v: "Ik heb geroken dat er een sterke hennepgeur uit de woning is gekomen.", o: "Ik rook dat er een sterke hennepgeur uit de woning kwam." },
+        { v: "Ik heb gehoord dat de getuige luidkeels om hulp heeft geroepen.", o: "Ik hoorde dat de getuige luidkeels om hulp riep." },
+        { v: "Ik heb de verdachte bevolen om zijn handen te laten zien.", o: "Ik beval de verdachte om zijn handen te laten zien." },
+        { v: "Ik heb bevonden dat de ruit aan de achterzijde is ingeslagen.", o: "Ik bevond dat de ruit aan de achterzijde was ingeslagen." },
+        { v: "Ik heb waargenomen dat de man met versnelde pas is weggelopen.", o: "Ik nam waar dat de man met versnelde pas wegliep." },
+        { v: "Ik heb gevoeld dat de motor van de vluchtauto nog warm is geweest.", o: "Ik voelde dat de motor van de vluchtauto nog warm was." },
+        { v: "Ik heb geconstateerd dat de bestuurder wankel ter been is geweest.", o: "Ik constateerde dat de bestuurder wankel ter been was." },
+        { v: "Ik heb de pepperspray ter hand genomen om de aanhouding te verrichten.", o: "Ik nam de pepperspray ter hand om de aanhouding te verrichten." },
+        { v: "Ik heb gemerkt dat de sfeer op het plein grimmig is geworden.", o: "Ik merkte dat de sfeer op het plein grimmig werd." }
+    ];
+
+    let currentLevel = 0;
+    let startTime, timerInterval;
+    let userName = "";
+    let mistakes = 0;
+    let currentRandomSentences = [];
+
+    window.startGame = () => {
+        userName = document.getElementById('username').value;
+        if (!userName) return alert("Voer een naam in.");
+        document.getElementById('setup').classList.add('hidden');
+        document.getElementById('quiz').classList.remove('hidden');
+        currentRandomSentences = [...sentences].sort(() => Math.random() - 0.5);
+        startTime = Date.now();
+        startTimer();
+        showSentence();
+    };
+
+    function startTimer() {
+        timerInterval = setInterval(() => {
+            const sec = Math.floor((Date.now() - startTime) / 1000);
+            const bar = document.getElementById('progress-bar');
+            bar.innerText = sec + "s";
+            bar.style.width = ((currentLevel / 10) * 100) + "%";
+        }, 1000);
+    }
+
+    function showSentence() {
+        const input = document.getElementById('answer-input');
+        input.value = "";
+        input.classList.remove('correct');
+        document.getElementById('hint-box').innerText = "";
+        document.getElementById('current-sentence').innerText = currentRandomSentences[currentLevel].v;
+        input.focus();
+    }
+
+    document.getElementById('answer-input').addEventListener('input', (e) => {
+        const val = e.target.value.trim();
+        const target = currentRandomSentences[currentLevel].o;
+        const hintBox = document.getElementById('hint-box');
+
+        if (val.toLowerCase() === target.toLowerCase()) {
+            document.getElementById('success-sound').play();
+            e.target.classList.add('correct');
+            setTimeout(nextLevel, 600);
+        } else if (val.length >= target.length - 2) {
+            // Geef subtiele hints als ze bijna klaar zijn of fouten maken
+            if (val.toLowerCase().includes("heb") || val.toLowerCase().includes("heeft")) {
+                hintBox.innerText = "Tip: Verwijder hulpwerkwoorden (heb/heeft).";
+            } else if (val.toLowerCase().includes("ge") && val.split(" ").length > 3) {
+                hintBox.innerText = "Tip: Geen voltooid deelwoorden (ge-...) gebruiken.";
+            } else {
+                hintBox.innerText = "Kijk nog eens kritisch naar de werkwoordsvorm.";
+            }
+            mistakes++; // We tellen kleine afwijkingen als een 'poging'
+        }
+    });
+
+    function nextLevel() {
+        currentLevel++;
+        if (currentLevel < 10) showSentence(); else finishGame();
+    }
+
+    function finishGame() {
+        clearInterval(timerInterval);
+        const totalTime = Math.floor((Date.now() - startTime) / 1000);
+        document.getElementById('quiz').classList.add('hidden');
+        document.getElementById('finish').classList.remove('hidden');
+        
+        let badge, title;
+        if (mistakes < 5) { badge = "🥇"; title = "Hoofdcommissaris van de Grammatica"; }
+        else if (mistakes < 15) { badge = "🥈"; title = "Inspecteur der Taal"; }
+        else if (mistakes < 30) { badge = "🥉"; title = "Agent in Opleiding"; }
+        else { badge = "👮"; title = "Surveillant (Blijven oefenen!)"; }
+
+        document.getElementById('badge-icon').innerText = badge;
+        document.getElementById('badge-name').innerText = title;
+        document.getElementById('final-stats').innerText = `Tijd: ${totalTime}s | Nauwkeurigheidsscore: ${mistakes} correcties nodig gehad.`;
+
+        push(ref(db, 'leaderboard'), { name: userName, time: totalTime, mistakes: mistakes });
+    }
+
+    window.resetGame = () => location.reload();
+
+    onValue(ref(db, 'leaderboard'), (snapshot) => {
+        const data = snapshot.val();
+        const tbody = document.querySelector('#leaderboard-table tbody');
+        tbody.innerHTML = "";
+        if (data) {
+            const scores = Object.values(data).sort((a, b) => a.time - b.time);
+            scores.slice(0, 8).forEach(s => {
+                tbody.innerHTML += `<tr><td>${s.name}</td><td>${s.time}s</td><td>${s.mistakes || 0}</td></tr>`;
+            });
+        }
+    });
+</script>
+</body>
+</html>
